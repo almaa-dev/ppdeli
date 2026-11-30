@@ -430,6 +430,13 @@ class AppConstants {
   ///edit it at any time. The new value replaces this stored one as
   ///soon as the field loses focus or the form is saved/submitted.
   static const String apartmentNumberLastUsed = 'picklespies_apartment_number_last_used';
+
+  ///Base key for the one-time Delivery Address Confirmation flag.
+  ///The final key is identity-suffixed (user id / guest id) so the popup is
+  ///acknowledged once per account on this device, mirroring the
+  ///[lastPaymentPrefBaseKey] convention. Stored in SharedPreferences — no
+  ///in-memory flag is ever used.
+  static const String deliveryAddressConfirmedBaseKey = 'picklespies_delivery_address_confirmed';
   
   ///Refer & Earn work flow list..
   static final dataList = [

@@ -38,6 +38,9 @@ import 'package:pickles_and_pies/features/checkout/widgets/checkout_screen_shimm
 import 'package:pickles_and_pies/features/checkout/widgets/payment_method_bottom_sheet.dart';
 import 'package:get/get.dart';
 import 'package:pickles_and_pies/features/checkout/widgets/confirm_payment_method_dialog.dart';
+import 'package:pickles_and_pies/features/checkout/widgets/confirm_delivery_address_dialog.dart';
+import 'package:pickles_and_pies/helper/delivery_address_confirmation_helper.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:pickles_and_pies/features/checkout/widgets/bottom_section.dart';
 import 'package:pickles_and_pies/features/checkout/widgets/top_section.dart';
 import 'package:flutter/material.dart';
@@ -709,6 +712,18 @@ class CheckoutScreenState extends State<CheckoutScreen> {
           }else if (!checkoutController.acceptTerms) {
             showCustomSnackBar('please_accept_privacy_policy_trams_conditions_refund_policy_first'.tr);
           }
+          // ---------------------------------------------------------------
+          // DELIVERY ADDRESS CONFIRMATION GATE (one-time, delivery only)
+          // ---------------------------------------------------------------
+          // Reached only after EVERY existing validation above has passed
+          // (availability, minimum order, zone/distance/delivery-fee, ...),
+          // so the current delivery address is already validated by the
+          // existing logic. The popup is shown only while the persistent
+          // per-account acknowledgment flag is unset; PICKUP
+          // (orderType == 'take_away') skips this gate entirely.
+          else if(checkoutController.orderType != 'take_away' && !DeliveryAddressConfirmationHelper.isConfirmed()){
+            _showDeliveryAddressConfirmationDialog();
+          }
           else if(checkoutController.paymentMethodIndex != -1 && !checkoutController.paymentMethodConfirmed){
             // PAYMENT CONFIRMATION GATE
             // ---------------------------------------------------------------
@@ -957,6 +972,125 @@ class CheckoutScreenState extends State<CheckoutScreen> {
       ),
       barrierDismissible: true,
     );
+  }
+
+  // ===========================================================================
+  // DELIVERY ADDRESS CONFIRMATION GATE — helpers
+  // ===========================================================================
+
+  /// Opens the one-time delivery-address confirmation popup. Dismissing it
+  /// (back / outside tap) does nothing — the order is NEVER submitted
+  /// without an explicit choice.
+  void _showDeliveryAddressConfirmationDialog() {
+    Get.dialog(
+      ConfirmDeliveryAddressDialog(
+        addressText: _currentDeliveryAddressText(Get.find<CheckoutController>()),
+        onConfirm: _confirmDeliveryAddress,
+        onEdit: _editDeliveryAddressAndResume,
+      ),
+      barrierDismissible: true,
+    );
+  }
+
+  /// Best-effort display string for the current saved delivery address,
+  /// mirroring the address sources used by the submission pipeline.
+  String _currentDeliveryAddressText(CheckoutController checkoutController) {
+    String text = '';
+    try {
+      if (AuthHelper.isGuestLoggedIn()) {
+        text = checkoutController.contactPersonAddressController.text.trim();
+        if (text.isEmpty) {
+          text = checkoutController.guestAddress?.address ?? '';
+        }
+      } else {
+        text = checkoutController.address?.address ?? '';
+      }
+      if (text.isEmpty) {
+        text = AddressHelper.getUserAddressFromSharedPref()?.address ?? '';
+      }
+    } catch (_) {
+      // Never let a display-only lookup break the popup.
+    }
+    return text;
+  }
+
+  /// Primary action ("نعم، هذا موقعي الصحيح").
+  ///
+  /// Re-runs the existing delivery validation (distance / zone / delivery
+  /// fee) before recording anything, then persists the one-time
+  /// acknowledgment flag and continues the pipeline exactly once.
+  void _confirmDeliveryAddress() {
+    CheckoutController checkoutController = Get.find<CheckoutController>();
+
+    if (checkoutController.orderType != 'take_away'
+        && (checkoutController.distance == null || checkoutController.distance == -1)) {
+      showCustomSnackBar('delivery_fee_not_set_yet'.tr);
+      return;
+    }
+
+    DeliveryAddressConfirmationHelper.setConfirmed();
+    _continueAfterAddressConfirmed();
+  }
+
+  /// Resumes the pipeline that was pending when the popup opened. The
+  /// payment-confirmation gate (when still unconfirmed) runs first, exactly
+  /// as it would on a normal tap — nothing is skipped, nothing is doubled.
+  void _continueAfterAddressConfirmed() {
+    CheckoutController checkoutController = Get.find<CheckoutController>();
+    if (checkoutController.paymentMethodIndex != -1 && !checkoutController.paymentMethodConfirmed) {
+      _showPaymentConfirmationDialog(
+        onConfirm: _proceedWithPlaceOrder,
+        onChange: _reopenPaymentMethodSelector,
+      );
+    } else {
+      _runOrderSubmission();
+    }
+  }
+
+  /// Secondary action ("تعديل موقع التوصيل").
+  ///
+  /// Opens the existing checkout address editor (same route the Address
+  /// Bottom Sheet already uses), and on a successful save re-validates the
+  /// NEW address with the existing distance/zone rule, records the
+  /// acknowledgment, and automatically resumes the pending PLACE ORDER —
+  /// no second tap required. Cancelling the editor simply returns to
+  /// CHECKOUT with no submission and no flag written.
+  Future<void> _editDeliveryAddressAndResume() async {
+    CheckoutController checkoutController = Get.find<CheckoutController>();
+
+    final Object? savedAddress = await Get.toNamed(
+      RouteHelper.getAddAddressRoute(true, false, checkoutController.store!.zoneId),
+    );
+    if (savedAddress is! AddressModel) {
+      return;
+    }
+
+    // Persist through the existing checkout address pipeline.
+    await checkoutController.insertAddresses(savedAddress, notify: true);
+    try {
+      await checkoutController.getDistanceInKM(
+        LatLng(double.parse(savedAddress.latitude!), double.parse(savedAddress.longitude!)),
+        LatLng(double.parse(checkoutController.store!.latitude!), double.parse(checkoutController.store!.longitude!)),
+      );
+    } catch (_) {
+      // Fall through to the validation check below.
+    }
+
+    // Re-validate the NEW address — never skip address validation.
+    if (checkoutController.distance == null || checkoutController.distance == -1) {
+      showCustomSnackBar('delivery_fee_not_set_yet'.tr);
+      return;
+    }
+
+    // The customer explicitly saved this address → record acknowledgment.
+    await DeliveryAddressConfirmationHelper.setConfirmed();
+
+    // Let one frame render so the delivery-fee resolver picks up the new
+    // distance before the submission pipeline snapshots _lastDeliveryCharge.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+
+    _continueAfterAddressConfirmed();
   }
 
   /// Called when the user taps "Change" inside the dialog. Re-opens the

@@ -1,7 +1,11 @@
 name: pickles_and_pies
 description: A Multi-vendor Food. Grocery, eCommerce, Pharmacy & Parcel service.
 publish_to: 'none' #
+<<<<<<< HEAD
 version: 9.10.1+1
+=======
+version: 9.10.2+2
+>>>>>>> dc52e2c (Update project files from phone)
 
 environment:
   sdk: ^3.11.0
