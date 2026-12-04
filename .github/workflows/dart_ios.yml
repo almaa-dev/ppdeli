@@ -20,7 +20,7 @@ env:
 
 jobs:
   build-ios:
-    name: Build and Upload PPDELI iOS
+    name: Build PPDELI iOS IPA
     runs-on: macos-26
     timeout-minutes: 90
 
@@ -54,7 +54,7 @@ jobs:
           xcode-select -p
           xcrun --sdk iphoneos --show-sdk-version
 
-      # 3. FLUTTER
+      # 3. SETUP FLUTTER
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -63,16 +63,19 @@ jobs:
           channel: stable
           cache: true
 
+      # 4. FLUTTER SETUP
+
       - name: Flutter Setup
         shell: bash
         run: |
           set -e
+
           flutter --version
           flutter config --no-enable-swift-package-manager || true
           flutter clean
           flutter pub get
 
-      # 4. CHECK SIGNING FILES
+      # 5. CHECK SIGNING FILES
 
       - name: Check Apple Signing Files
         shell: bash
@@ -80,18 +83,18 @@ jobs:
           set -e
 
           test -f "$P12_FILE" || {
-            echo "P12 file not found"
+            echo "P12 FILE NOT FOUND"
             exit 1
           }
 
           test -f "$PROFILE_FILE" || {
-            echo "Provisioning profile not found"
+            echo "PROVISIONING PROFILE NOT FOUND"
             exit 1
           }
 
           ls -lh "$P12_FILE" "$PROFILE_FILE"
 
-      # 5. FIX APP ICON
+      # 6. FIX APP ICON
 
       - name: Fix iOS App Icon Alpha
         shell: bash
@@ -111,7 +114,6 @@ jobs:
           from PIL import Image
 
           folder = Path(os.environ["ICON_DIR"])
-
           files = list(folder.glob("*.png"))
 
           if not files:
@@ -142,24 +144,53 @@ jobs:
           print("App icons processed successfully")
           PY
 
-      # 6. FIREBASE SWIFT COMPATIBILITY
+      # 7. VERIFY APP ICON
+
+      - name: Verify App Icon
+        shell: bash
+        run: |
+          set -e
+
+          python3 <<'PY'
+          from pathlib import Path
+          from PIL import Image
+
+          folder = Path(
+              "ios/Runner/Assets.xcassets/AppIcon.appiconset"
+          )
+
+          files = list(folder.glob("*.png"))
+
+          if not files:
+              raise SystemExit("No icons found")
+
+          for path in files:
+              with Image.open(path) as img:
+                  if img.mode not in ("RGB", "L"):
+                      raise SystemExit(
+                          f"Invalid icon mode: {path.name}"
+                      )
+
+          print("All icons verified")
+          PY
+
+      # 8. FIX FIREBASE PODFILE
+      # IMPORTANT: Correct newline handling.
+      # Never insert literal backslash-n characters.
 
       - name: Configure Firebase Swift Compatibility
         shell: bash
         run: |
           set -e
 
-          PODFILE="ios/Podfile"
-
-          if [ ! -f "$PODFILE" ]; then
-            echo "Podfile not found"
-            exit 1
-          fi
-
           python3 <<'PY'
           from pathlib import Path
 
           path = Path("ios/Podfile")
+
+          if not path.exists():
+              raise SystemExit("Podfile not found")
+
           text = path.read_text()
 
           marker = "# PPDELI_FIREBASE_SWIFT_COMPATIBILITY"
@@ -168,60 +199,88 @@ jobs:
               print("Firebase compatibility already configured")
               raise SystemExit(0)
 
-          block = """
-          # PPDELI_FIREBASE_SWIFT_COMPATIBILITY
+          injection = [
+              "",
+              "  # PPDELI_FIREBASE_SWIFT_COMPATIBILITY",
+              "",
+              "  installer.pods_project.targets.each do |target|",
+              "",
+              "    if ['FirebaseCoreInternal', 'FirebaseSessions'].include?(target.name)",
+              "",
+              "      target.build_configurations.each do |config|",
+              "",
+              "        flags = config.build_settings['OTHER_SWIFT_FLAGS']",
+              "",
+              "        if flags.nil?",
+              "          flags = ['$(inherited)']",
+              "        elsif flags.is_a?(String)",
+              "          flags = [flags]",
+              "        end",
+              "",
+              "        unless flags.include?('-enable-experimental-feature')",
+              "          flags << '-enable-experimental-feature'",
+              "        end",
+              "",
+              "        unless flags.include?('AccessLevelOnImport')",
+              "          flags << 'AccessLevelOnImport'",
+              "        end",
+              "",
+              "        config.build_settings['OTHER_SWIFT_FLAGS'] = flags",
+              "",
+              "      end",
+              "",
+              "    end",
+              "",
+              "  end",
+              ""
+          ]
 
-          post_install do |installer|
+          lines = text.splitlines()
 
-            installer.pods_project.targets.each do |target|
+          post_install_index = None
 
-              if ['FirebaseCoreInternal', 'FirebaseSessions'].include?(target.name)
+          for index, line in enumerate(lines):
+              if line.strip() == "post_install do |installer|":
+                  post_install_index = index
+                  break
 
-                target.build_configurations.each do |config|
+          if post_install_index is not None:
 
-                  flags = config.build_settings['OTHER_SWIFT_FLAGS']
+              lines[
+                  post_install_index + 1:
+                  post_install_index + 1
+              ] = injection
 
-                  if flags.nil?
-                    flags = ['$(inherited)']
-                  elsif flags.is_a?(String)
-                    flags = [flags]
-                  end
+              result = "\n".join(lines) + "\n"
 
-                  unless flags.include?('-enable-experimental-feature')
-                    flags << '-enable-experimental-feature'
-                  end
-
-                  unless flags.include?('AccessLevelOnImport')
-                    flags << 'AccessLevelOnImport'
-                  end
-
-                  config.build_settings['OTHER_SWIFT_FLAGS'] = flags
-
-                end
-
-              end
-
-            end
-
-          end
-          """
-
-          if "post_install do |installer|" in text:
-              text = text.replace(
-                  "post_install do |installer|",
-                  "post_install do |installer|\\n" + block.split(
-                      "post_install do |installer|", 1
-                  )[0],
-                  1
-              )
           else:
-              text += "\\n" + block
 
-          path.write_text(text)
-          print("Firebase Swift compatibility configured")
+              block = [
+                  "",
+                  "post_install do |installer|",
+                  *injection,
+                  "end",
+                  ""
+              ]
+
+              result = "\n".join(lines + block)
+
+          path.write_text(result)
+
+          print("Podfile updated successfully")
           PY
 
-      # 7. PREPARE SIGNING
+          echo "=========================================="
+          echo "VERIFYING PODFILE SYNTAX"
+          echo "=========================================="
+
+          ruby -c ios/Podfile
+
+          echo "=========================================="
+          echo "PODFILE VERIFIED"
+          echo "=========================================="
+
+      # 9. PREPARE SIGNING
 
       - name: Prepare Signing Files
         shell: bash
@@ -232,7 +291,8 @@ jobs:
 
           mkdir -p "$SIGNING_DIR"
 
-          cp "$P12_FILE" "$SIGNING_DIR/ios_distribution.p12"
+          cp "$P12_FILE" \
+            "$SIGNING_DIR/ios_distribution.p12"
 
           cp "$PROFILE_FILE" \
             "$SIGNING_DIR/PPDELI_App_Store_Distribution.mobileprovision"
@@ -241,7 +301,7 @@ jobs:
 
           echo "SIGNING_DIR=$SIGNING_DIR" >> "$GITHUB_ENV"
 
-      # 8. VERIFY P12
+      # 10. VERIFY P12
 
       - name: Verify Original P12
         shell: bash
@@ -257,7 +317,7 @@ jobs:
 
           echo "P12 verified"
 
-      # 9. REBUILD P12
+      # 11. REBUILD P12
 
       - name: Rebuild P12 for macOS
         shell: bash
@@ -286,7 +346,7 @@ jobs:
           echo "MACOS_P12=$SIGNING_DIR/macos_distribution.p12" \
             >> "$GITHUB_ENV"
 
-      # 10. VERIFY PROVISIONING PROFILE
+      # 12. VERIFY PROVISIONING PROFILE
 
       - name: Verify Provisioning Profile
         shell: bash
@@ -298,7 +358,7 @@ jobs:
 
           security cms -D -i "$PROFILE" > "$PLIST"
 
-          PROFILE_NAME=$(
+          ACTUAL_NAME=$(
             /usr/libexec/PlistBuddy \
             -c "Print :Name" "$PLIST"
           )
@@ -318,11 +378,14 @@ jobs:
             -c "Print :UUID" "$PLIST"
           )
 
-          echo "Profile: $PROFILE_NAME"
+          echo "Profile: $ACTUAL_NAME"
           echo "Team: $TEAM_ID"
           echo "App ID: $APP_ID"
 
-          test "$PROFILE_NAME" = "$PROFILE_NAME_EXPECTED" || true
+          if [ "$ACTUAL_NAME" != "$PROFILE_NAME" ]; then
+            echo "Wrong profile name"
+            exit 1
+          fi
 
           if [ "$TEAM_ID" != "$APPLE_TEAM_ID" ]; then
             echo "Wrong Team ID"
@@ -336,7 +399,7 @@ jobs:
 
           echo "PROFILE_UUID=$UUID" >> "$GITHUB_ENV"
 
-      # 11. CREATE KEYCHAIN
+      # 13. CREATE KEYCHAIN
 
       - name: Create Temporary Keychain
         shell: bash
@@ -352,7 +415,8 @@ jobs:
           security create-keychain \
             -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security set-keychain-settings \
+            -lut 21600 "$KEYCHAIN_PATH"
 
           security unlock-keychain \
             -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
@@ -363,7 +427,7 @@ jobs:
 
           security default-keychain -s "$KEYCHAIN_PATH"
 
-      # 12. IMPORT CERTIFICATE
+      # 14. IMPORT CERTIFICATE
 
       - name: Import Apple Distribution Certificate
         shell: bash
@@ -393,7 +457,7 @@ jobs:
             -p codesigning \
             "$KEYCHAIN_PATH"
 
-      # 13. INSTALL PROFILE
+      # 15. INSTALL PROFILE
 
       - name: Install Provisioning Profile
         shell: bash
@@ -408,7 +472,7 @@ jobs:
             "$SIGNING_DIR/PPDELI_App_Store_Distribution.mobileprovision" \
             "$PROFILE_DIR/$PROFILE_UUID.mobileprovision"
 
-      # 14. EXPORT OPTIONS
+      # 16. CREATE EXPORT OPTIONS
 
       - name: Create ExportOptions
         shell: bash
@@ -447,12 +511,16 @@ jobs:
 
           plutil -lint ios/ExportOptions.plist
 
-      # 15. INSTALL PODS
+      # 17. INSTALL COCOAPODS
 
       - name: Install CocoaPods
         shell: bash
         run: |
           set -e
+
+          echo "Checking Podfile syntax"
+
+          ruby -c ios/Podfile
 
           cd ios
 
@@ -460,11 +528,14 @@ jobs:
           rm -f Podfile.lock
 
           pod deintegrate || true
+
           pod install --repo-update
 
           cd ..
 
-      # 16. BUILD ARCHIVE
+          echo "CocoaPods installed successfully"
+
+      # 18. BUILD ARCHIVE
 
       - name: Build iOS Archive
         shell: bash
@@ -475,9 +546,11 @@ jobs:
             --release \
             --no-codesign
 
-          find build/ios/archive -name "*.xcarchive"
+          find build/ios/archive \
+            -maxdepth 1 \
+            -name "*.xcarchive"
 
-      # 17. EXPORT SIGNED IPA
+      # 19. EXPORT SIGNED IPA
 
       - name: Sign and Export IPA
         shell: bash
@@ -495,6 +568,7 @@ jobs:
           fi
 
           rm -rf build/ios/ipa
+
           mkdir -p build/ios/ipa
 
           xcodebuild \
@@ -505,7 +579,7 @@ jobs:
 
           ls -lh build/ios/ipa
 
-      # 18. VERIFY IPA
+      # 20. VERIFY IPA
 
       - name: Verify IPA
         shell: bash
@@ -525,6 +599,7 @@ jobs:
           CHECK="$RUNNER_TEMP/ipa-check"
 
           mkdir -p "$CHECK"
+
           unzip -q "$IPA" -d "$CHECK"
 
           APP="$CHECK/Payload/Runner.app"
@@ -550,7 +625,7 @@ jobs:
 
           echo "IPA verified successfully"
 
-      # 19. SAVE IPA ARTIFACT
+      # 21. SAVE IPA ARTIFACT
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
@@ -560,7 +635,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # 20. UPLOAD TO APP STORE CONNECT
+      # 22. UPLOAD TO APP STORE CONNECT
 
       - name: Upload IPA to App Store Connect
         shell: bash
@@ -590,7 +665,7 @@ jobs:
           if [ -z "$APPSTORE_ISSUER_ID" ] || \
              [ -z "$APPSTORE_KEY_ID" ] || \
              [ -z "$APPSTORE_PRIVATE_KEY" ]; then
-            echo "Missing App Store Connect API credentials"
+            echo "Missing API credentials"
             exit 1
           fi
 
@@ -636,7 +711,7 @@ jobs:
           echo "PPDELI UPLOAD COMPLETED"
           echo "=========================================="
 
-      # 21. CLEANUP
+      # 23. CLEANUP
 
       - name: Cleanup
         if: always()
@@ -653,6 +728,7 @@ jobs:
           fi
 
           rm -rf "$RUNNER_TEMP/ipa-check"
+
           rm -rf "$HOME/.appstoreconnect/private_keys"
 
           echo "Cleanup completed"
