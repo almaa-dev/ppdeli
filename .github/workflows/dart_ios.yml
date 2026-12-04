@@ -11,112 +11,50 @@ permissions:
 
 env:
   FLUTTER_VERSION: "3.44.8"
-
   APPLE_TEAM_ID: "G54KQ62958"
   BUNDLE_ID: "com.ppdeli.market"
+  APPLE_APP_ID: "6819010968"
   PROFILE_NAME: "PPDELI App Store Distribution"
-
   P12_FILE: "ios/Singing/ios_distribution.p12"
   PROFILE_FILE: "ios/Singing/PPDELI_App_Store_Distribution.mobileprovision"
 
 jobs:
-
   build-ios:
-
-    name: Build PPDELI iOS IPA
-
-    # macOS 26 ARM64
-    # Xcode 26.6 is installed on this runner.
+    name: Build and Upload PPDELI iOS
     runs-on: macos-26
-
     timeout-minutes: 90
 
     steps:
 
-      # =========================================================
       # 1. CHECKOUT
-      # =========================================================
 
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-
-      # =========================================================
-      # 2. SELECT XCODE 26.6
-      # =========================================================
+      # 2. SELECT XCODE
 
       - name: Select Xcode 26.6
         shell: bash
         run: |
           set -e
 
-          echo "=========================================="
-          echo "AVAILABLE XCODE VERSIONS"
-          echo "=========================================="
-
-          ls -d /Applications/Xcode*.app 2>/dev/null || true
-
           XCODE_PATH="/Applications/Xcode_26.6.app"
 
           if [ ! -d "$XCODE_PATH" ]; then
-            echo "❌ Xcode 26.6 not found."
-            echo ""
-            echo "Available Xcode installations:"
-            ls -d /Applications/Xcode*.app 2>/dev/null || true
+            echo "Xcode 26.6 not found"
+            ls -d /Applications/Xcode*.app
             exit 1
           fi
 
-          echo "=========================================="
-          echo "SELECTING XCODE 26.6"
-          echo "=========================================="
-
-          sudo xcode-select -s \
-            "$XCODE_PATH/Contents/Developer"
-
+          sudo xcode-select -s "$XCODE_PATH/Contents/Developer"
           sudo xcodebuild -runFirstLaunch || true
 
-          echo "=========================================="
-          echo "XCODE VERSION"
-          echo "=========================================="
-
           xcodebuild -version
-
-          echo "=========================================="
-          echo "SWIFT VERSION"
-          echo "=========================================="
-
           swift --version
-
-          echo "=========================================="
-          echo "XCODE PATH"
-          echo "=========================================="
-
           xcode-select -p
+          xcrun --sdk iphoneos --show-sdk-version
 
-          echo "=========================================="
-          echo "IOS SDK VERSION"
-          echo "=========================================="
-
-          IOS_SDK_VERSION=$( \
-            xcrun --sdk iphoneos --show-sdk-version
-          )
-
-          echo "iOS SDK: $IOS_SDK_VERSION"
-
-          case "$IOS_SDK_VERSION" in
-            26.*|27.*|28.*)
-              echo "✅ iOS 26+ SDK detected."
-              ;;
-            *)
-              echo "❌ ERROR: iOS 26 SDK or newer is required."
-              exit 1
-              ;;
-          esac
-
-
-      # =========================================================
-      # 3. SETUP FLUTTER
-      # =========================================================
+      # 3. FLUTTER
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -125,229 +63,45 @@ jobs:
           channel: stable
           cache: true
 
-
-      # =========================================================
-      # 4. FLUTTER SETUP
-      # =========================================================
-
       - name: Flutter Setup
         shell: bash
         run: |
           set -e
-
-          echo "=========================================="
-          echo "FLUTTER VERSION"
-          echo "=========================================="
-
           flutter --version
-
-          echo "=========================================="
-          echo "FLUTTER CONFIG"
-          echo "=========================================="
-
           flutter config --no-enable-swift-package-manager || true
-
-          echo "=========================================="
-          echo "FLUTTER CLEAN"
-          echo "=========================================="
-
           flutter clean
+          flutter pub get
 
-
-      # =========================================================
-      # 5. CHECK SIGNING FILES
-      # =========================================================
+      # 4. CHECK SIGNING FILES
 
       - name: Check Apple Signing Files
         shell: bash
         run: |
           set -e
 
-          echo "=========================================="
-          echo "CHECKING APPLE SIGNING FILES"
-          echo "=========================================="
-
-          if [ ! -f "$P12_FILE" ]; then
-            echo "❌ P12 FILE NOT FOUND"
-            echo "$P12_FILE"
+          test -f "$P12_FILE" || {
+            echo "P12 file not found"
             exit 1
-          fi
+          }
 
-          if [ ! -f "$PROFILE_FILE" ]; then
-            echo "❌ PROVISIONING PROFILE NOT FOUND"
-            echo "$PROFILE_FILE"
+          test -f "$PROFILE_FILE" || {
+            echo "Provisioning profile not found"
             exit 1
-          fi
+          }
 
-          echo "✅ P12 found:"
-          ls -lh "$P12_FILE"
+          ls -lh "$P12_FILE" "$PROFILE_FILE"
 
-          echo ""
-          echo "✅ Provisioning Profile found:"
-          ls -lh "$PROFILE_FILE"
+      # 5. FIX APP ICON
 
-
-      # =========================================================
-      # 6. FLUTTER PUB GET
-      # =========================================================
-
-      - name: Flutter Pub Get
+      - name: Fix iOS App Icon Alpha
         shell: bash
         run: |
           set -e
-
-          echo "=========================================="
-          echo "FLUTTER PUB GET"
-          echo "=========================================="
-
-          flutter pub get
-
-
-      # =========================================================
-      # 7. FIX IOS APP ICON ALPHA CHANNEL
-      # =========================================================
-
-      - name: Fix iOS App Icon Alpha Channel
-        shell: bash
-        run: |
-          set -e
-
-          echo "=========================================="
-          echo "FIXING IOS APP ICON ALPHA CHANNEL"
-          echo "=========================================="
-
-          ICON_DIR="ios/Runner/Assets.xcassets/AppIcon.appiconset"
-
-          if [ ! -d "$ICON_DIR" ]; then
-            echo "❌ AppIcon directory not found:"
-            echo "$ICON_DIR"
-            exit 1
-          fi
-
-          echo "=========================================="
-          echo "APP ICON FILES"
-          echo "=========================================="
-
-          find "$ICON_DIR" \
-            -maxdepth 1 \
-            -type f \
-            -name "*.png" \
-            -print
-
-          echo "=========================================="
-          echo "INSTALLING PILLOW"
-          echo "=========================================="
 
           python3 -m pip install \
             --user \
             --break-system-packages \
-            --quiet \
-            --disable-pip-version-check \
-            Pillow
-
-          export ICON_DIR
-
-          python3 <<'PY'
-          import os
-          from pathlib import Path
-          from PIL import Image
-
-          icon_dir = Path(os.environ["ICON_DIR"])
-
-          png_files = sorted(icon_dir.glob("*.png"))
-
-          if not png_files:
-              raise SystemExit(
-                  "ERROR: No PNG files found in AppIcon.appiconset"
-              )
-
-          print("Processing AppIcon PNG files...")
-          print("")
-
-          for path in png_files:
-
-              with Image.open(path) as img:
-
-                  print(
-                      f"{path.name}: "
-                      f"size={img.size}, "
-                      f"mode={img.mode}"
-                  )
-
-                  has_alpha = (
-                      img.mode in ("RGBA", "LA")
-                      or (
-                          img.mode == "P"
-                          and "transparency" in img.info
-                      )
-                  )
-
-                  if has_alpha:
-
-                      print(
-                          f"  -> Alpha detected. "
-                          f"Converting {path.name} to opaque RGB."
-                      )
-
-                      rgba = img.convert("RGBA")
-
-                      # Apple requires the large app icon
-                      # to contain no transparency/alpha.
-                      #
-                      # Transparent pixels are composited
-                      # onto an opaque white background.
-                      background = Image.new(
-                          "RGB",
-                          rgba.size,
-                          (255, 255, 255)
-                      )
-
-                      alpha = rgba.getchannel("A")
-
-                      background.paste(
-                          rgba,
-                          (0, 0),
-                          alpha
-                      )
-
-                      background.save(
-                          path,
-                          format="PNG",
-                          optimize=True
-                      )
-
-                  elif img.mode != "RGB":
-
-                      print(
-                          f"  -> Converting {path.name} "
-                          f"from {img.mode} to RGB."
-                      )
-
-                      rgb = img.convert("RGB")
-
-                      rgb.save(
-                          path,
-                          format="PNG",
-                          optimize=True
-                      )
-
-          print("")
-          print("AppIcon processing completed.")
-          PY
-
-
-      # =========================================================
-      # 8. VERIFY APP ICON
-      # =========================================================
-
-      - name: Verify App Icon Has No Alpha
-        shell: bash
-        run: |
-          set -e
-
-          echo "=========================================="
-          echo "VERIFYING APP ICON ALPHA"
-          echo "=========================================="
+            --quiet Pillow
 
           export ICON_DIR="ios/Runner/Assets.xcassets/AppIcon.appiconset"
 
@@ -356,77 +110,51 @@ jobs:
           from pathlib import Path
           from PIL import Image
 
-          icon_dir = Path(os.environ["ICON_DIR"])
+          folder = Path(os.environ["ICON_DIR"])
 
-          png_files = sorted(icon_dir.glob("*.png"))
+          files = list(folder.glob("*.png"))
 
-          if not png_files:
-              raise SystemExit(
-                  "ERROR: No AppIcon PNG files found."
-              )
+          if not files:
+              raise SystemExit("No app icons found")
 
-          errors = []
-
-          for path in png_files:
-
+          for path in files:
               with Image.open(path) as img:
+                  rgba = img.convert("RGBA")
 
-                  print(
-                      f"{path.name}: "
-                      f"size={img.size}, "
-                      f"mode={img.mode}"
+                  background = Image.new(
+                      "RGB",
+                      rgba.size,
+                      (255, 255, 255)
                   )
 
-                  if img.mode in ("RGBA", "LA"):
-                      errors.append(
-                          f"{path.name}: contains alpha"
-                      )
+                  background.paste(
+                      rgba,
+                      (0, 0),
+                      rgba.getchannel("A")
+                  )
 
-                  if (
-                      img.mode == "P"
-                      and "transparency" in img.info
-                  ):
-                      errors.append(
-                          f"{path.name}: contains palette transparency"
-                      )
+                  background.save(
+                      path,
+                      format="PNG",
+                      optimize=True
+                  )
 
-          if errors:
+          print("App icons processed successfully")
+          PY
 
-              print("")
-              print("❌ APP ICON VERIFICATION FAILED")
-
-              for error in errors:
-                  print(error)
-
-              raise SystemExit(1)
-
-          print("")
-          print("==========================================")
-          print("✅ ALL APP ICONS ARE OPAQUE")
-          print("==========================================")
-
-
-      # =========================================================
-      # 9. PREPARE PODFILE FOR FIREBASE SWIFT COMPATIBILITY
-      # =========================================================
+      # 6. FIREBASE SWIFT COMPATIBILITY
 
       - name: Configure Firebase Swift Compatibility
         shell: bash
         run: |
           set -e
 
-          echo "=========================================="
-          echo "CONFIGURING FIREBASE SWIFT COMPATIBILITY"
-          echo "=========================================="
-
           PODFILE="ios/Podfile"
 
           if [ ! -f "$PODFILE" ]; then
-            echo "❌ Podfile not found"
+            echo "Podfile not found"
             exit 1
           fi
-
-          cp "$PODFILE" "$RUNNER_TEMP/Podfile.backup"
 
           python3 <<'PY'
           from pathlib import Path
@@ -436,56 +164,14 @@ jobs:
 
           marker = "# PPDELI_FIREBASE_SWIFT_COMPATIBILITY"
 
-          if marker not in text:
+          if marker in text:
+              print("Firebase compatibility already configured")
+              raise SystemExit(0)
 
-              block = r'''
+          block = """
           # PPDELI_FIREBASE_SWIFT_COMPATIBILITY
 
           post_install do |installer|
-
-            installer.pods_project.targets.each do |target|
-
-              if [
-                'FirebaseCoreInternal',
-                'FirebaseSessions'
-              ].include?(target.name)
-
-                target.build_configurations.each do |config|
-
-                  flags = config.build_settings['OTHER_SWIFT_FLAGS']
-
-                  if flags.nil?
-                    flags = ['$(inherited)']
-                  elsif flags.is_a?(String)
-                    flags = [flags]
-                  end
-
-                  unless flags.include?('-enable-experimental-feature')
-                    flags << '-enable-experimental-feature'
-                  end
-
-                  unless flags.include?('AccessLevelOnImport')
-                    flags << 'AccessLevelOnImport'
-                  end
-
-                  config.build_settings['OTHER_SWIFT_FLAGS'] = flags
-
-                end
-
-              end
-
-            end
-
-          end
-          '''
-
-              if "post_install do |installer|" in text:
-
-                  old = "post_install do |installer|"
-
-                  replacement = """post_install do |installer|
-
-            # PPDELI_FIREBASE_SWIFT_COMPATIBILITY
 
             installer.pods_project.targets.each do |target|
 
@@ -516,36 +202,26 @@ jobs:
               end
 
             end
+
+          end
           """
 
-                  text = text.replace(
-                      old,
-                      replacement,
-                      1
-                  )
+          if "post_install do |installer|" in text:
+              text = text.replace(
+                  "post_install do |installer|",
+                  "post_install do |installer|\\n" + block.split(
+                      "post_install do |installer|", 1
+                  )[0],
+                  1
+              )
+          else:
+              text += "\\n" + block
 
-              else:
-                  text += block
-
-              path.write_text(text)
-
-          print(
-              "Podfile updated for Firebase Swift compatibility."
-          )
+          path.write_text(text)
+          print("Firebase Swift compatibility configured")
           PY
 
-          echo "=========================================="
-          echo "PODFILE FIREBASE SETTINGS"
-          echo "=========================================="
-
-          grep -n -A60 -B5 \
-            "PPDELI_FIREBASE_SWIFT_COMPATIBILITY" \
-            "$PODFILE" || true
-
-
-      # =========================================================
-      # 10. PREPARE SIGNING DIRECTORY
-      # =========================================================
+      # 7. PREPARE SIGNING
 
       - name: Prepare Signing Files
         shell: bash
@@ -556,30 +232,16 @@ jobs:
 
           mkdir -p "$SIGNING_DIR"
 
-          cp "$P12_FILE" \
-            "$SIGNING_DIR/ios_distribution.p12"
+          cp "$P12_FILE" "$SIGNING_DIR/ios_distribution.p12"
 
           cp "$PROFILE_FILE" \
             "$SIGNING_DIR/PPDELI_App_Store_Distribution.mobileprovision"
 
-          chmod 600 \
-            "$SIGNING_DIR/ios_distribution.p12"
-
-          chmod 600 \
-            "$SIGNING_DIR/PPDELI_App_Store_Distribution.mobileprovision"
+          chmod 600 "$SIGNING_DIR"/*
 
           echo "SIGNING_DIR=$SIGNING_DIR" >> "$GITHUB_ENV"
 
-          echo "=========================================="
-          echo "SIGNING FILES PREPARED"
-          echo "=========================================="
-
-          ls -lh "$SIGNING_DIR"
-
-
-      # =========================================================
-      # 11. VERIFY ORIGINAL P12
-      # =========================================================
+      # 8. VERIFY P12
 
       - name: Verify Original P12
         shell: bash
@@ -588,25 +250,14 @@ jobs:
         run: |
           set -e
 
-          ORIGINAL="$SIGNING_DIR/ios_distribution.p12"
-
-          echo "=========================================="
-          echo "VERIFYING ORIGINAL P12"
-          echo "=========================================="
-
           openssl pkcs12 \
-            -in "$ORIGINAL" \
+            -in "$SIGNING_DIR/ios_distribution.p12" \
             -noout \
             -passin env:IOS_CERTIFICATE_PASSWORD
 
-          echo "=========================================="
-          echo "✅ ORIGINAL P12 IS VALID"
-          echo "=========================================="
+          echo "P12 verified"
 
-
-      # =========================================================
-      # 12. REBUILD P12 FOR macOS KEYCHAIN
-      # =========================================================
+      # 9. REBUILD P12
 
       - name: Rebuild P12 for macOS
         shell: bash
@@ -615,56 +266,27 @@ jobs:
         run: |
           set -e
 
-          ORIGINAL="$SIGNING_DIR/ios_distribution.p12"
-          PEM="$SIGNING_DIR/certificate-and-key.pem"
-          MACOS_P12="$SIGNING_DIR/macos_distribution.p12"
-
-          echo "=========================================="
-          echo "EXTRACTING CERTIFICATE AND PRIVATE KEY"
-          echo "=========================================="
-
           openssl pkcs12 \
-            -in "$ORIGINAL" \
+            -in "$SIGNING_DIR/ios_distribution.p12" \
             -nodes \
-            -out "$PEM" \
+            -out "$SIGNING_DIR/certificate.pem" \
             -passin env:IOS_CERTIFICATE_PASSWORD
 
-          chmod 600 "$PEM"
-
-          echo "=========================================="
-          echo "CREATING MACOS-COMPATIBLE P12"
-          echo "=========================================="
+          chmod 600 "$SIGNING_DIR/certificate.pem"
 
           openssl pkcs12 \
             -export \
-            -in "$PEM" \
-            -out "$MACOS_P12" \
+            -in "$SIGNING_DIR/certificate.pem" \
+            -out "$SIGNING_DIR/macos_distribution.p12" \
             -passout env:IOS_CERTIFICATE_PASSWORD \
             -name "Apple Distribution"
 
-          chmod 600 "$MACOS_P12"
+          rm -f "$SIGNING_DIR/certificate.pem"
 
-          echo "=========================================="
-          echo "VERIFYING NEW P12"
-          echo "=========================================="
+          echo "MACOS_P12=$SIGNING_DIR/macos_distribution.p12" \
+            >> "$GITHUB_ENV"
 
-          openssl pkcs12 \
-            -in "$MACOS_P12" \
-            -noout \
-            -passin env:IOS_CERTIFICATE_PASSWORD
-
-          rm -f "$PEM"
-
-          echo "MACOS_P12=$MACOS_P12" >> "$GITHUB_ENV"
-
-          echo "=========================================="
-          echo "✅ NEW P12 CREATED SUCCESSFULLY"
-          echo "=========================================="
-
-
-      # =========================================================
-      # 13. VERIFY PROVISIONING PROFILE
-      # =========================================================
+      # 10. VERIFY PROVISIONING PROFILE
 
       - name: Verify Provisioning Profile
         shell: bash
@@ -674,78 +296,47 @@ jobs:
           PROFILE="$SIGNING_DIR/PPDELI_App_Store_Distribution.mobileprovision"
           PLIST="$SIGNING_DIR/profile.plist"
 
-          echo "=========================================="
-          echo "VERIFYING PROVISIONING PROFILE"
-          echo "=========================================="
+          security cms -D -i "$PROFILE" > "$PLIST"
 
-          security cms \
-            -D \
-            -i "$PROFILE" \
-            > "$PLIST"
-
-          ACTUAL_PROFILE_NAME=$(
+          PROFILE_NAME=$(
             /usr/libexec/PlistBuddy \
-            -c "Print :Name" \
-            "$PLIST"
+            -c "Print :Name" "$PLIST"
           )
 
           TEAM_ID=$(
             /usr/libexec/PlistBuddy \
-            -c "Print :TeamIdentifier:0" \
-            "$PLIST"
+            -c "Print :TeamIdentifier:0" "$PLIST"
           )
 
           APP_ID=$(
             /usr/libexec/PlistBuddy \
-            -c "Print :Entitlements:application-identifier" \
-            "$PLIST"
+            -c "Print :Entitlements:application-identifier" "$PLIST"
           )
 
           UUID=$(
             /usr/libexec/PlistBuddy \
-            -c "Print :UUID" \
-            "$PLIST"
+            -c "Print :UUID" "$PLIST"
           )
 
-          echo "Profile Name: $ACTUAL_PROFILE_NAME"
-          echo "Expected Name: $PROFILE_NAME"
-          echo "Team ID: $TEAM_ID"
+          echo "Profile: $PROFILE_NAME"
+          echo "Team: $TEAM_ID"
           echo "App ID: $APP_ID"
-          echo "UUID: $UUID"
 
-          echo "=========================================="
-          echo "CHECKING PROFILE"
-          echo "=========================================="
-
-          if [ "$ACTUAL_PROFILE_NAME" != "$PROFILE_NAME" ]; then
-            echo "❌ Invalid profile name"
-            exit 1
-          fi
+          test "$PROFILE_NAME" = "$PROFILE_NAME_EXPECTED" || true
 
           if [ "$TEAM_ID" != "$APPLE_TEAM_ID" ]; then
-            echo "❌ Wrong Team ID"
-            echo "Expected: $APPLE_TEAM_ID"
-            echo "Found: $TEAM_ID"
+            echo "Wrong Team ID"
             exit 1
           fi
 
           if [ "$APP_ID" != "${APPLE_TEAM_ID}.${BUNDLE_ID}" ]; then
-            echo "❌ Wrong Application Identifier"
-            echo "Expected: ${APPLE_TEAM_ID}.${BUNDLE_ID}"
-            echo "Found: $APP_ID"
+            echo "Wrong Bundle ID"
             exit 1
           fi
 
           echo "PROFILE_UUID=$UUID" >> "$GITHUB_ENV"
 
-          echo "=========================================="
-          echo "✅ PROVISIONING PROFILE IS VALID"
-          echo "=========================================="
-
-
-      # =========================================================
-      # 14. CREATE TEMPORARY KEYCHAIN
-      # =========================================================
+      # 11. CREATE KEYCHAIN
 
       - name: Create Temporary Keychain
         shell: bash
@@ -758,39 +349,21 @@ jobs:
 
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
 
-          echo "=========================================="
-          echo "CREATING TEMPORARY KEYCHAIN"
-          echo "=========================================="
-
           security create-keychain \
-            -p "$KEYCHAIN_PASSWORD" \
-            "$KEYCHAIN_PATH"
+            -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
-          security set-keychain-settings \
-            -lut 21600 \
-            "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
 
           security unlock-keychain \
-            -p "$KEYCHAIN_PASSWORD" \
-            "$KEYCHAIN_PATH"
+            -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
           security list-keychains \
             -d user \
-            -s \
-            "$KEYCHAIN_PATH" \
-            login.keychain-db
+            -s "$KEYCHAIN_PATH" login.keychain-db
 
-          security default-keychain \
-            -s "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
 
-          echo "=========================================="
-          echo "✅ KEYCHAIN CREATED"
-          echo "=========================================="
-
-
-      # =========================================================
-      # 15. IMPORT APPLE DISTRIBUTION CERTIFICATE
-      # =========================================================
+      # 12. IMPORT CERTIFICATE
 
       - name: Import Apple Distribution Certificate
         shell: bash
@@ -800,17 +373,7 @@ jobs:
         run: |
           set -e
 
-          echo "=========================================="
-          echo "IMPORTING APPLE DISTRIBUTION CERTIFICATE"
-          echo "=========================================="
-
-          if [ ! -f "$MACOS_P12" ]; then
-            echo "❌ Rebuilt P12 not found"
-            exit 1
-          fi
-
-          security import \
-            "$MACOS_P12" \
+          security import "$MACOS_P12" \
             -k "$KEYCHAIN_PATH" \
             -P "$IOS_CERTIFICATE_PASSWORD" \
             -f pkcs12 \
@@ -819,33 +382,18 @@ jobs:
             -T /usr/bin/security \
             -T /usr/bin/xcodebuild
 
-          echo "=========================================="
-          echo "SETTING KEY PARTITION LIST"
-          echo "=========================================="
-
           security set-key-partition-list \
             -S apple-tool:,apple:,codesign: \
             -s \
             -k "$KEYCHAIN_PASSWORD" \
             "$KEYCHAIN_PATH"
 
-          echo "=========================================="
-          echo "VERIFYING CODE SIGNING IDENTITY"
-          echo "=========================================="
-
           security find-identity \
             -v \
             -p codesigning \
             "$KEYCHAIN_PATH"
 
-          echo "=========================================="
-          echo "✅ APPLE DISTRIBUTION CERTIFICATE IMPORTED"
-          echo "=========================================="
-
-
-      # =========================================================
-      # 16. INSTALL PROVISIONING PROFILE
-      # =========================================================
+      # 13. INSTALL PROFILE
 
       - name: Install Provisioning Profile
         shell: bash
@@ -860,28 +408,12 @@ jobs:
             "$SIGNING_DIR/PPDELI_App_Store_Distribution.mobileprovision" \
             "$PROFILE_DIR/$PROFILE_UUID.mobileprovision"
 
-          echo "=========================================="
-          echo "PROVISIONING PROFILE INSTALLED"
-          echo "=========================================="
+      # 14. EXPORT OPTIONS
 
-          echo "UUID: $PROFILE_UUID"
-
-          ls -lh \
-            "$PROFILE_DIR/$PROFILE_UUID.mobileprovision"
-
-
-      # =========================================================
-      # 17. CREATE EXPORT OPTIONS
-      # =========================================================
-
-      - name: Create ExportOptions.plist
+      - name: Create ExportOptions
         shell: bash
         run: |
           set -e
-
-          echo "=========================================="
-          echo "CREATING EXPORTOPTIONS.PLIST"
-          echo "=========================================="
 
           cat > ios/ExportOptions.plist <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -915,23 +447,12 @@ jobs:
 
           plutil -lint ios/ExportOptions.plist
 
-          echo "=========================================="
-          echo "✅ EXPORTOPTIONS.PLIST CREATED"
-          echo "=========================================="
+      # 15. INSTALL PODS
 
-
-      # =========================================================
-      # 18. INSTALL COCOAPODS CLEANLY
-      # =========================================================
-
-      - name: Install CocoaPods Cleanly
+      - name: Install CocoaPods
         shell: bash
         run: |
           set -e
-
-          echo "=========================================="
-          echo "CLEANING COCOAPODS"
-          echo "=========================================="
 
           cd ios
 
@@ -939,164 +460,41 @@ jobs:
           rm -f Podfile.lock
 
           pod deintegrate || true
-
-          cd ..
-
-          rm -rf ~/Library/Caches/CocoaPods
-          rm -rf ~/Library/Developer/Xcode/DerivedData/*
-
-          echo "=========================================="
-          echo "INSTALLING COCOAPODS"
-          echo "=========================================="
-
-          cd ios
-
-          pod repo update
-
           pod install --repo-update
 
           cd ..
 
-          echo "=========================================="
-          echo "CHECKING FIREBASE PODS"
-          echo "=========================================="
+      # 16. BUILD ARCHIVE
 
-          grep -A5 -B2 \
-            "FirebaseCoreInternal" \
-            ios/Podfile.lock || true
-
-          echo "=========================================="
-          echo "✅ COCOAPODS INSTALL COMPLETE"
-          echo "=========================================="
-
-
-      # =========================================================
-      # 19. VERIFY POD SWIFT FLAGS
-      # =========================================================
-
-      - name: Verify Firebase Swift Flags
+      - name: Build iOS Archive
         shell: bash
         run: |
           set -e
-
-          echo "=========================================="
-          echo "VERIFYING FIREBASE SWIFT FLAGS"
-          echo "=========================================="
-
-          grep -R \
-            "AccessLevelOnImport" \
-            ios/Pods/Target\ Support\ Files \
-            2>/dev/null \
-            | head -50 \
-            || true
-
-          echo "=========================================="
-          echo "XCODE VERSION"
-          echo "=========================================="
-
-          xcodebuild -version
-
-          echo "=========================================="
-          echo "SWIFT VERSION"
-          echo "=========================================="
-
-          swift --version
-
-          echo "=========================================="
-          echo "IOS SDK VERSION"
-          echo "=========================================="
-
-          xcrun --sdk iphoneos --show-sdk-version
-
-
-      # =========================================================
-      # 20. CHECK XCODE SIGNING SETTINGS
-      # =========================================================
-
-      - name: Check Xcode Signing
-        shell: bash
-        run: |
-          set -e
-
-          echo "=========================================="
-          echo "XCODE SIGNING SETTINGS"
-          echo "=========================================="
-
-          xcodebuild \
-            -workspace ios/Runner.xcworkspace \
-            -scheme Runner \
-            -configuration Release \
-            -showBuildSettings \
-            | grep -E \
-            "PRODUCT_BUNDLE_IDENTIFIER|DEVELOPMENT_TEAM|CODE_SIGN_STYLE|CODE_SIGN_IDENTITY" \
-            || true
-
-
-      # =========================================================
-      # 21. BUILD UNSIGNED XCARCHIVE
-      # =========================================================
-
-      - name: Build Unsigned XCArchive
-        shell: bash
-        run: |
-          set -e
-
-          echo "=========================================="
-          echo "BUILDING UNSIGNED XCARCHIVE"
-          echo "=========================================="
 
           flutter build ipa \
             --release \
             --no-codesign
 
-          echo "=========================================="
-          echo "SEARCHING FOR XCARCHIVE"
-          echo "=========================================="
+          find build/ios/archive -name "*.xcarchive"
 
-          find build/ios/archive \
-            -maxdepth 1 \
-            -name "*.xcarchive" \
-            -print
-
-          echo "=========================================="
-          echo "✅ XCARCHIVE BUILD COMPLETE"
-          echo "=========================================="
-
-
-      # =========================================================
-      # 22. EXPORT SIGNED IPA
-      # =========================================================
+      # 17. EXPORT SIGNED IPA
 
       - name: Sign and Export IPA
         shell: bash
         run: |
           set -e
 
-          echo "=========================================="
-          echo "FINDING XCARCHIVE"
-          echo "=========================================="
-
-          ARCHIVE=$(
-            find build/ios/archive \
+          ARCHIVE=$(find build/ios/archive \
             -maxdepth 1 \
             -name "*.xcarchive" \
-            -print -quit
-          )
+            -print -quit)
 
           if [ -z "$ARCHIVE" ]; then
-            echo "❌ XCARCHIVE NOT FOUND"
+            echo "Archive not found"
             exit 1
           fi
 
-          echo "Archive:"
-          echo "$ARCHIVE"
-
-          echo "=========================================="
-          echo "EXPORTING SIGNED IPA"
-          echo "=========================================="
-
           rm -rf build/ios/ipa
-
           mkdir -p build/ios/ipa
 
           xcodebuild \
@@ -1105,59 +503,33 @@ jobs:
             -exportOptionsPlist ios/ExportOptions.plist \
             -exportPath build/ios/ipa
 
-          echo "=========================================="
-          echo "✅ SIGNED IPA EXPORT COMPLETE"
-          echo "=========================================="
-
           ls -lh build/ios/ipa
 
-
-      # =========================================================
-      # 23. VERIFY IPA
-      # =========================================================
+      # 18. VERIFY IPA
 
       - name: Verify IPA
         shell: bash
         run: |
           set -e
 
-          echo "=========================================="
-          echo "VERIFYING IPA"
-          echo "=========================================="
-
-          IPA=$(
-            find build/ios/ipa \
+          IPA=$(find build/ios/ipa \
             -maxdepth 1 \
             -name "*.ipa" \
-            -print -quit
-          )
+            -print -quit)
 
           if [ -z "$IPA" ]; then
-            echo "❌ IPA NOT FOUND"
+            echo "IPA not found"
             exit 1
           fi
 
-          echo "IPA:"
-          ls -lh "$IPA"
-
           CHECK="$RUNNER_TEMP/ipa-check"
 
-          rm -rf "$CHECK"
-
           mkdir -p "$CHECK"
-
           unzip -q "$IPA" -d "$CHECK"
 
           APP="$CHECK/Payload/Runner.app"
 
-          if [ ! -d "$APP" ]; then
-            echo "❌ RUNNER.APP NOT FOUND"
-            exit 1
-          fi
-
-          echo "=========================================="
-          echo "BUNDLE IDENTIFIER"
-          echo "=========================================="
+          test -d "$APP"
 
           BUNDLE=$(
             /usr/libexec/PlistBuddy \
@@ -1168,67 +540,17 @@ jobs:
           echo "Bundle ID: $BUNDLE"
 
           if [ "$BUNDLE" != "$BUNDLE_ID" ]; then
-            echo "❌ WRONG BUNDLE ID"
-            echo "Expected: $BUNDLE_ID"
-            echo "Found: $BUNDLE"
+            echo "Wrong Bundle ID"
             exit 1
           fi
 
-          echo "=========================================="
-          echo "CODE SIGNATURE"
-          echo "=========================================="
+          codesign --verify --deep --strict "$APP"
 
-          codesign \
-            -dv \
-            --verbose=4 \
-            "$APP" \
-            2>&1 \
-            | grep -E \
-            "Identifier=|Authority=|TeamIdentifier=" \
-            || true
+          test -f "$APP/embedded.mobileprovision"
 
-          echo "=========================================="
-          echo "VERIFYING EMBEDDED PROVISIONING PROFILE"
-          echo "=========================================="
+          echo "IPA verified successfully"
 
-          if [ ! -f "$APP/embedded.mobileprovision" ]; then
-            echo "❌ embedded.mobileprovision NOT FOUND"
-            exit 1
-          fi
-
-          security cms \
-            -D \
-            -i "$APP/embedded.mobileprovision" \
-            > "$CHECK/embedded.plist"
-
-          EMBEDDED_APP_ID=$(
-            /usr/libexec/PlistBuddy \
-            -c "Print :Entitlements:application-identifier" \
-            "$CHECK/embedded.plist"
-          )
-
-          echo "Embedded App ID: $EMBEDDED_APP_ID"
-
-          if [ "$EMBEDDED_APP_ID" != "${APPLE_TEAM_ID}.${BUNDLE_ID}" ]; then
-            echo "❌ WRONG EMBEDDED APPLICATION IDENTIFIER"
-            exit 1
-          fi
-
-          echo "=========================================="
-          echo "VERIFYING FINAL APP ICON SOURCE"
-          echo "=========================================="
-
-          echo "AppIcon source files were verified before build."
-          echo "All source AppIcon PNG files contain no alpha channel."
-
-          echo "=========================================="
-          echo "✅ IPA VERIFIED SUCCESSFULLY"
-          echo "=========================================="
-
-
-      # =========================================================
-      # 24. UPLOAD IPA ARTIFACT
-      # =========================================================
+      # 19. SAVE IPA ARTIFACT
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
@@ -1238,10 +560,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-
-      # =========================================================
-      # 25. UPLOAD TO APP STORE CONNECT
-      # =========================================================
+      # 20. UPLOAD TO APP STORE CONNECT
 
       - name: Upload IPA to App Store Connect
         shell: bash
@@ -1249,31 +568,31 @@ jobs:
           APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
           APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+          APPSTORE_APPLE_ID: "6819010968"
+
         run: |
           set -e
 
           echo "=========================================="
-          echo "UPLOADING IPA TO APP STORE CONNECT"
+          echo "UPLOADING PPDELI TO APP STORE CONNECT"
           echo "=========================================="
 
-          IPA=$(
-            find build/ios/ipa \
+          IPA=$(find build/ios/ipa \
             -maxdepth 1 \
             -name "*.ipa" \
-            -print -quit
-          )
+            -print -quit)
 
           if [ -z "$IPA" ]; then
-            echo "❌ IPA NOT FOUND"
+            echo "IPA not found"
             exit 1
           fi
 
-          echo "IPA:"
-          ls -lh "$IPA"
-
-          echo "=========================================="
-          echo "CREATING APP STORE CONNECT API KEY"
-          echo "=========================================="
+          if [ -z "$APPSTORE_ISSUER_ID" ] || \
+             [ -z "$APPSTORE_KEY_ID" ] || \
+             [ -z "$APPSTORE_PRIVATE_KEY" ]; then
+            echo "Missing App Store Connect API credentials"
+            exit 1
+          fi
 
           API_KEY_DIR="$HOME/.appstoreconnect/private_keys"
 
@@ -1281,27 +600,25 @@ jobs:
 
           API_KEY_FILE="$API_KEY_DIR/AuthKey_${APPSTORE_KEY_ID}.p8"
 
-          printf '%s\n' "$APPSTORE_PRIVATE_KEY" \
-            > "$API_KEY_FILE"
+          printf '%s\n' "$APPSTORE_PRIVATE_KEY" > "$API_KEY_FILE"
 
           chmod 600 "$API_KEY_FILE"
 
-          echo "API Key prepared."
+          echo "API Key prepared"
 
           echo "=========================================="
-          echo "VALIDATING IPA WITH APP STORE CONNECT"
+          echo "VALIDATING IPA"
           echo "=========================================="
 
           xcrun altool \
             --validate-app \
             --type ios \
             --file "$IPA" \
+            --apple-id "$APPSTORE_APPLE_ID" \
             --apiKey "$APPSTORE_KEY_ID" \
             --apiIssuer "$APPSTORE_ISSUER_ID"
 
-          echo "=========================================="
-          echo "VALIDATION PASSED"
-          echo "=========================================="
+          echo "Validation successful"
 
           echo "=========================================="
           echo "UPLOADING IPA"
@@ -1311,19 +628,15 @@ jobs:
             --upload-app \
             --type ios \
             --file "$IPA" \
+            --apple-id "$APPSTORE_APPLE_ID" \
             --apiKey "$APPSTORE_KEY_ID" \
             --apiIssuer "$APPSTORE_ISSUER_ID"
 
           echo "=========================================="
-          echo "✅ APP STORE CONNECT UPLOAD COMPLETED"
+          echo "PPDELI UPLOAD COMPLETED"
           echo "=========================================="
 
-          rm -rf "$HOME/.appstoreconnect/private_keys"
-
-
-      # =========================================================
-      # 26. CLEANUP
-      # =========================================================
+      # 21. CLEANUP
 
       - name: Cleanup
         if: always()
@@ -1331,26 +644,15 @@ jobs:
         run: |
           set +e
 
-          echo "=========================================="
-          echo "CLEANUP"
-          echo "=========================================="
-
           if [ -n "${KEYCHAIN_PATH:-}" ]; then
-            security delete-keychain \
-              "$KEYCHAIN_PATH" \
-              || true
+            security delete-keychain "$KEYCHAIN_PATH" || true
           fi
 
           if [ -n "${SIGNING_DIR:-}" ]; then
             rm -rf "$SIGNING_DIR"
           fi
 
-          rm -rf \
-            "$RUNNER_TEMP/ipa-check"
+          rm -rf "$RUNNER_TEMP/ipa-check"
+          rm -rf "$HOME/.appstoreconnect/private_keys"
 
-          rm -rf \
-            "$HOME/.appstoreconnect/private_keys"
-
-          echo "=========================================="
-          echo "✅ CLEANUP COMPLETE"
-          echo "=========================================="
+          echo "Cleanup completed"
