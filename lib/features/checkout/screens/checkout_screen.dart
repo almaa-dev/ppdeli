@@ -1014,7 +1014,7 @@ class CheckoutScreenState extends State<CheckoutScreen> {
     return text;
   }
 
-  /// Primary action ("نعم، هذا موقعي الصحيح").
+  /// Primary action ("Yes, this is my correct location").
   ///
   /// Re-runs the existing delivery validation (distance / zone / delivery
   /// fee) before recording anything, then persists the one-time
@@ -1047,7 +1047,7 @@ class CheckoutScreenState extends State<CheckoutScreen> {
     }
   }
 
-  /// Secondary action ("تعديل موقع التوصيل").
+  /// Secondary action ("Edit delivery location").
   ///
   /// Opens the existing checkout address editor (same route the Address
   /// Bottom Sheet already uses), and on a successful save re-validates the

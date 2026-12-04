@@ -893,15 +893,21 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
     });
   }
 
-  void _updateAddress(AddressModel addressModel) {
-    Get.find<AddressController>().updateAddress(addressModel, widget.address!.id).then((response) {
+  void _updateAddress(AddressModel addressModel) async {
+    // Error handling for the edit-save operation: an unexpected failure is
+    // reported to the customer instead of leaving the save button stuck in
+    // the loading state with no feedback.
+    try {
+      final response = await Get.find<AddressController>().updateAddress(addressModel, widget.address!.id);
       if(response.isSuccess) {
         Get.back();
         showCustomSnackBar(response.message, isError: false);
       }else {
         showCustomSnackBar(response.message);
       }
-    });
+    } catch (e) {
+      showCustomSnackBar('sorry_something_went_wrong'.tr);
+    }
   }
 
 }

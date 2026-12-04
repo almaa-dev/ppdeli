@@ -14,9 +14,8 @@ import 'package:pickles_and_pies/util/styles.dart';
 /// Dismissing the dialog (back / outside tap) does nothing — the order is
 /// NEVER submitted implicitly.
 ///
-/// The Arabic literals below are fixed by the product specification. The
-/// project ships only `assets/language/en.json`, so they are used directly
-/// instead of `.tr` keys.
+/// The labels below are fixed by the product specification and are shown
+/// in English, so they are used directly instead of `.tr` keys.
 class ConfirmDeliveryAddressDialog extends StatelessWidget {
   final String addressText;
   final VoidCallback onConfirm;
