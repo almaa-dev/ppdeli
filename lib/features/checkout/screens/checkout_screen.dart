@@ -1028,8 +1028,54 @@ class CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
+    // Persist the confirmed address as the customer's default delivery address
+    // (locally and, for a signed-in customer, on the server) so every later
+    // order is loaded with it.
+    _persistAddressAsDefault(checkoutController);
+
     DeliveryAddressConfirmationHelper.setConfirmed();
     _continueAfterAddressConfirmed();
+  }
+
+  /// Saves the currently displayed delivery address as the customer's default:
+  /// locally (SharedPreferences — this is what the next checkout session loads,
+  /// and it also refreshes the API zone/location headers) and, for a signed-in
+  /// customer, in the server-side address list when it is not stored there yet.
+  /// Persistence problems are logged and never block the order flow.
+  Future<void> _persistAddressAsDefault(CheckoutController checkoutController) async {
+    final AddressModel? address = _resolveCurrentDeliveryAddress(checkoutController);
+    if (address == null) {
+      return;
+    }
+    try {
+      await AddressHelper.saveUserAddressInSharedPref(address);
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Failed to persist the default delivery address locally: $e');
+      }
+    }
+    if (AuthHelper.isLoggedIn() && address.id == null) {
+      try {
+        await Get.find<AddressController>().saveAddressSilently(address);
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('Failed to persist the default delivery address on the server: $e');
+        }
+      }
+    }
+  }
+
+  /// The address checkout is currently using, mirroring the sources used by the
+  /// confirmation popup and the submission pipeline.
+  AddressModel? _resolveCurrentDeliveryAddress(CheckoutController checkoutController) {
+    try {
+      if (AuthHelper.isGuestLoggedIn()) {
+        return checkoutController.guestAddress;
+      }
+      return checkoutController.address;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Resumes the pipeline that was pending when the popup opened. The
@@ -1049,17 +1095,20 @@ class CheckoutScreenState extends State<CheckoutScreen> {
 
   /// Secondary action ("Edit delivery location").
   ///
-  /// Opens the existing checkout address editor (same route the Address
-  /// Bottom Sheet already uses), and on a successful save re-validates the
-  /// NEW address with the existing distance/zone rule, records the
-  /// acknowledgment, and automatically resumes the pending PLACE ORDER —
-  /// no second tap required. Cancelling the editor simply returns to
-  /// CHECKOUT with no submission and no flag written.
+  /// Opens the existing checkout address form pre-loaded with the CURRENT
+  /// delivery address (edit mode) instead of a blank new-address form. On a
+  /// successful save it re-validates the new address, stores it as the default
+  /// (local + server), records the acknowledgment and automatically resumes the
+  /// pending PLACE ORDER — no second tap required. Cancelling the form simply
+  /// returns to CHECKOUT with no submission and no flag written.
   Future<void> _editDeliveryAddressAndResume() async {
     CheckoutController checkoutController = Get.find<CheckoutController>();
 
     final Object? savedAddress = await Get.toNamed(
-      RouteHelper.getAddAddressRoute(true, false, checkoutController.store!.zoneId),
+      RouteHelper.getAddAddressRoute(
+        true, false, checkoutController.store!.zoneId,
+        address: _resolveCurrentDeliveryAddress(checkoutController),
+      ),
     );
     if (savedAddress is! AddressModel) {
       return;
@@ -1082,7 +1131,9 @@ class CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
-    // The customer explicitly saved this address → record acknowledgment.
+    // The customer explicitly saved this address → keep it as the default and
+    // record the acknowledgment.
+    await _persistAddressAsDefault(checkoutController);
     await DeliveryAddressConfirmationHelper.setConfirmed();
 
     // Let one frame render so the delivery-fee resolver picks up the new

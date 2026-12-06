@@ -158,7 +158,7 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       endDrawer: const MenuDrawer(), endDrawerEnableOpenDragGesture: false,
-      appBar: CustomAppBar(title: widget.forGuest ? 'set_address'.tr : widget.address == null ? 'add_new_address'.tr : 'update_address'.tr),
+      appBar: CustomAppBar(title: widget.forGuest ? 'set_address'.tr : widget.address?.id == null ? 'add_new_address'.tr : 'update_address'.tr),
       body: SafeArea(
         child: GetBuilder<ProfileController>(builder: (profileController) {
           return GetBuilder<LocationController>(builder: (locationController) {
@@ -800,7 +800,7 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
             radius: Dimensions.radiusSmall,
             isBold: false,
             isLoading: addressController.isLoading,
-            buttonText: widget.forGuest ? 'done'.tr : widget.address == null ? 'save_location'.tr : 'update_address'.tr,
+            buttonText: widget.forGuest ? 'done'.tr : widget.address?.id == null ? 'save_location'.tr : 'update_address'.tr,
             onPressed: () async => _onSaveOrUpdateButtonPressed(locationController),
           ),
         );
@@ -830,7 +830,10 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
       addressModel.email = _emailController.text;
       Get.back(result: addressModel);
     } else {
-      if(widget.address == null) {
+      // An address that already exists on the server (has an id) is updated;
+      // anything else — including a pre-loaded but not-yet-saved address — is
+      // created through the same add flow.
+      if(widget.address?.id == null) {
         _addAddress(addressModel);
       }else {
         _updateAddress(addressModel);
@@ -900,7 +903,14 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
     try {
       final response = await Get.find<AddressController>().updateAddress(addressModel, widget.address!.id);
       if(response.isSuccess) {
-        Get.back();
+        if(widget.fromCheckout) {
+          // Checkout awaits the saved address so it can resume the pending
+          // order automatically — hand back the freshly reloaded entry (it
+          // carries the authoritative zone metadata).
+          Get.back(result: _resolveSavedAddress(addressModel));
+        }else {
+          Get.back();
+        }
         showCustomSnackBar(response.message, isError: false);
       }else {
         showCustomSnackBar(response.message);
@@ -908,6 +918,22 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
     } catch (e) {
       showCustomSnackBar('sorry_something_went_wrong'.tr);
     }
+  }
+
+  /// Returns the saved entry for [addressModel] from the refreshed address list
+  /// when it can be found (it holds the zone metadata the form's field model
+  /// does not), falling back to the model built from the form.
+  AddressModel _resolveSavedAddress(AddressModel addressModel) {
+    try {
+      final List<AddressModel>? list = Get.find<AddressController>().addressList;
+      if(list != null) {
+        final int index = list.indexWhere((a) => a.id == widget.address!.id);
+        if(index != -1) {
+          return list[index];
+        }
+      }
+    } catch (_) {}
+    return addressModel;
   }
 
 }

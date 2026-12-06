@@ -103,6 +103,25 @@ class AddressController extends GetxController implements GetxService {
     }
   }
 
+  /// Stores [addressModel] in the customer's server-side address list and
+  /// refreshes the local list — WITHOUT touching the checkout selection, index
+  /// or zone state. Used to keep the confirmed default delivery address
+  /// persisted on the server without disturbing the active checkout flow.
+  Future<ResponseModel> saveAddressSilently(AddressModel addressModel) async {
+    try {
+      final ResponseModel responseModel = await addressServiceInterface.addAddress(addressModel);
+      if (responseModel.isSuccess) {
+        await getAddressList();
+      }
+      return responseModel;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('AddressController.saveAddressSilently failed: $e');
+      }
+      return ResponseModel(false, 'sorry_something_went_wrong'.tr);
+    }
+  }
+
   Future<void> getAddressList() async {
     List<AddressModel>? addressList = await addressServiceInterface.getAllAddress();
     if (addressList != null) {

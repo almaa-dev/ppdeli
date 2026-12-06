@@ -295,7 +295,16 @@ class RouteHelper {
   static String getReviewRoute() => rateReview;
   static String getUpdateRoute(bool isUpdate) => '$update?update=${isUpdate.toString()}';
   static String getCartRoute() => '$cart?module=${ModuleHelper.getModule()?.slug ?? ModuleHelper.getModule()?.id}';
-  static String getAddAddressRoute(bool fromCheckout, bool fromRide, int? zoneId, {bool isNavbar = false}) => '$addAddress?page=${fromCheckout ? 'checkout' : 'address'}&ride=$fromRide&zone_id=$zoneId&navbar=$isNavbar';
+  static String getAddAddressRoute(bool fromCheckout, bool fromRide, int? zoneId, {bool isNavbar = false, AddressModel? address}) {
+    // [address] is optional: when supplied, the address form opens pre-loaded
+    // with it (edit mode). Callers that pass nothing keep the previous blank
+    // "add new address" behaviour.
+    String data = 'null';
+    if (address != null) {
+      data = base64Url.encode(utf8.encode(jsonEncode(address.toJson())));
+    }
+    return '$addAddress?page=${fromCheckout ? 'checkout' : 'address'}&ride=$fromRide&zone_id=$zoneId&navbar=$isNavbar&data=$data';
+  }
   static String getEditAddressRoute(AddressModel? address, {bool fromGuest = false}) {
     String data = 'null';
     if (address != null) {
@@ -671,12 +680,30 @@ class RouteHelper {
         const CartScreen(fromNav: false),
       ),
     )),
-    GetPage(name: addAddress, page: () => getRoute(AddAddressScreen(
-      fromCheckout: Get.parameters['page'] == 'checkout',
-      fromRide: Get.parameters['ride'] == 'true',
-      zoneId: int.parse(Get.parameters['zone_id']!),
-      fromNavBar: Get.parameters['navbar'] == 'true',
-    ))),
+    GetPage(name: addAddress, page: () {
+      // Optional pre-loaded address (see getAddAddressRoute): when present the
+      // form opens in edit mode instead of as a blank new-address form.
+      AddressModel? prefillAddress;
+      final String? prefillData = Get.parameters['data'];
+      if (prefillData != null && prefillData != 'null') {
+        try {
+          prefillAddress = AddressModel.fromJson(
+            jsonDecode(utf8.decode(base64Url.decode(prefillData.replaceAll(' ', '+')))),
+          );
+        } catch (e) {
+          if (kDebugMode) {
+            print('=======addAddress prefill decode failed: $e');
+          }
+        }
+      }
+      return getRoute(AddAddressScreen(
+        fromCheckout: Get.parameters['page'] == 'checkout',
+        fromRide: Get.parameters['ride'] == 'true',
+        zoneId: int.parse(Get.parameters['zone_id']!),
+        fromNavBar: Get.parameters['navbar'] == 'true',
+        address: prefillAddress,
+      ));
+    }),
     GetPage(name: editAddress, page: () {
       AddressModel? data;
       if (Get.parameters['data'] != 'null') {
