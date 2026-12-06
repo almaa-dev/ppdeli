@@ -9,6 +9,7 @@ import 'package:pickles_and_pies/features/splash/controllers/splash_controller.d
 import 'package:pickles_and_pies/features/profile/controllers/profile_controller.dart';
 import 'package:pickles_and_pies/features/address/controllers/address_controller.dart';
 import 'package:pickles_and_pies/features/address/domain/models/address_model.dart';
+import 'package:pickles_and_pies/features/location/domain/models/zone_response_model.dart';
 import 'package:pickles_and_pies/features/auth/controllers/auth_controller.dart';
 import 'package:pickles_and_pies/features/location/widgets/permission_dialog_widget.dart';
 import 'package:pickles_and_pies/helper/auth_helper.dart';
@@ -818,6 +819,20 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
     if(addressModel == null) {
       return;
     }
+
+    // Confirm the picked coordinates belong to an active delivery zone
+    // BEFORE anything is persisted. When the location is outside every zone
+    // (or the check cannot be completed) nothing is written — no backend
+    // add/update request, no SharedPreferences change (field history, default
+    // address), no checkout update — and the customer stays on this screen
+    // with all entered fields intact.
+    if(!widget.forGuest) {
+      final bool isZoneValid = await _validateDeliveryZone(locationController, addressModel);
+      if(!isZoneValid) {
+        return;
+      }
+    }
+
     // Persist the entered values so the next time the user opens this form
     // they can pick them back from the type-ahead suggestion dropdown.
     await AddressFieldsHistoryHelper.saveAddressDetailHistory(
@@ -840,6 +855,55 @@ class _AddAddressScreenState extends State<AddAddressScreen> {
       }
     }
 
+  }
+
+  /// Verifies that the selected coordinates fall inside an eligible delivery
+  /// zone using the app's existing zone lookup ([LocationController.getZone])
+  /// and stamps the authoritative zone metadata onto [addressModel].
+  ///
+  /// Returns `true` only when the zone check succeeds and at least one zone is
+  /// returned; otherwise it reports the failure to the customer and returns
+  /// `false` so the caller can skip the save/update request. A missing/invalid
+  /// coordinate, an out-of-zone location, or an unobtainable zone response are
+  /// all treated as "not eligible" — never as a successful check.
+  Future<bool> _validateDeliveryZone(LocationController locationController, AddressModel addressModel) async {
+    final double? latitude = double.tryParse(addressModel.latitude ?? '');
+    final double? longitude = double.tryParse(addressModel.longitude ?? '');
+
+    if(latitude == null || longitude == null || (latitude == 0 && longitude == 0)) {
+      _showOutsideDeliveryAreaMessage();
+      return false;
+    }
+
+    ZoneResponseModel responseModel;
+    try {
+      responseModel = await locationController.getZone(
+        latitude.toString(), longitude.toString(), false,
+      );
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Delivery zone validation failed: $e');
+      }
+      _showOutsideDeliveryAreaMessage();
+      return false;
+    }
+
+    if(!responseModel.isSuccess || responseModel.zoneIds.isEmpty) {
+      _showOutsideDeliveryAreaMessage();
+      return false;
+    }
+
+    // Preserve the validated zone information required by AddressModel.
+    addressModel.zoneId = responseModel.zoneIds[0];
+    addressModel.zoneIds = responseModel.zoneIds;
+    addressModel.zoneData = responseModel.zoneData;
+    addressModel.areaIds = responseModel.areaIds;
+
+    return true;
+  }
+
+  void _showOutsideDeliveryAreaMessage() {
+    showCustomSnackBar('This location is outside our delivery area. Please select another location.'.tr);
   }
 
   AddressModel? _prepareAddressModel(LocationController locationController, bool isValid, String numberWithCountryCode) {
