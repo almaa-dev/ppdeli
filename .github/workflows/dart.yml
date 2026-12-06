@@ -1,106 +1,225 @@
-name: Build Flutter APK
+name: Build PPDeli Android APK
 
 on:
   push:
     branches:
-      - "main"
+      - main
+
   pull_request:
     branches:
-      - "main"
+      - main
+
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ppdeli-android-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     name: Build Android Release APK
+
     runs-on: ubuntu-latest
+
     timeout-minutes: 75
 
     env:
-      # Give Gradle/Java more heap memory.
-      # The previous 3072m caused:
-      # "Execution failed for JetifyTransform"
-      # "Java heap space"
+      JAVA_TOOL_OPTIONS: "-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+
       GRADLE_OPTS: >-
         -Dorg.gradle.daemon=false
-        -Dorg.gradle.parallel=true
+        -Dorg.gradle.parallel=false
         -Dorg.gradle.caching=true
         -Dorg.gradle.vfs.watch=false
-        -Dorg.gradle.jvmargs="-Xmx6144m -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8"
+        -Dorg.gradle.jvmargs=-Xmx4g\ -XX:MaxMetaspaceSize=1g\ -Dfile.encoding=UTF-8
         -Dkotlin.incremental=false
-
-      JAVA_TOOL_OPTIONS: "-Xmx6144m -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
 
       FLUTTER_SUPPRESS_ANALYTICS: "true"
 
     steps:
 
+      # 1. Checkout Repository
       - name: Checkout Repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
+      # 2. Setup Java
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: "17"
 
+      # 3. Setup Flutter
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.44.8
+          flutter-version: "3.44.8"
           channel: stable
           cache: true
+          cache-dependency-path: pubspec.lock
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-disabled: true
-
+      # 4. Disable Analytics
       - name: Disable Flutter Analytics
         run: flutter config --no-analytics
 
+      # 5. Show Environment
       - name: Show Build Environment
         run: |
-          echo "=== Java Version ==="
+          echo "=================================="
+          echo "PPDELI ANDROID BUILD"
+          echo "=================================="
+
           java -version
 
-          echo "=== Flutter Version ==="
           flutter --version
 
-          echo "=== Gradle Memory Settings ==="
-          echo "$GRADLE_OPTS"
-          echo "$JAVA_TOOL_OPTIONS"
+          echo "Android SDK:"
+          echo "$ANDROID_HOME"
 
-      - name: Get Dependencies
-        run: flutter pub get
+      # 6. Check Signing Configuration
+      - name: Check Release Signing Files
+        run: |
+          echo "Checking Android release signing..."
 
-      - name: Build Flutter APK
+          if [ ! -f android/key.properties ]; then
+            echo "ERROR: android/key.properties is missing."
+            echo "Release signing configuration is required."
+            exit 1
+          fi
+
+          echo "Signing properties file exists."
+
+      # 7. Get Dependencies
+      - name: Get Flutter Dependencies
+        run: |
+          flutter pub get
+
+      # 8. Check Flutter Project
+      - name: Analyze Flutter Project
+        run: |
+          flutter analyze --no-pub
+        continue-on-error: true
+
+      # 9. Build Release APK
+      - name: Build Flutter Release APK
         run: |
           flutter build apk \
             --release \
-            --no-tree-shake-icons
+            --no-tree-shake-icons \
+            -v
 
-      - name: List Built APK
-        if: always()
+      # 10. Verify APK File
+      - name: Verify APK File
         run: |
-          echo "=== Built APK files ==="
-          find build/app/outputs/flutter-apk \
-            -name "*.apk" \
-            -exec ls -lh {} \; || true
+          set -e
 
-      - name: Upload APK
-        if: success()
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+
+          if [ ! -s "$APK" ]; then
+            echo "ERROR: APK file is missing or empty."
+            exit 1
+          fi
+
+          echo "APK successfully generated."
+
+          ls -lh "$APK"
+
+          echo "Checking APK archive..."
+
+          unzip -tq "$APK"
+
+      # 11. Verify APK Signature
+      - name: Verify APK Signature
+        run: |
+          set -e
+
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
+            -type f -name apksigner | sort -V | tail -n 1)
+
+          if [ -z "$APKSIGNER" ]; then
+            echo "ERROR: apksigner not found."
+            exit 1
+          fi
+
+          echo "Using: $APKSIGNER"
+
+          "$APKSIGNER" verify \
+            --verbose \
+            --print-certs \
+            "$APK"
+
+          echo "APK signature is valid."
+
+      # 12. Verify Package ID
+      - name: Verify Package Information
+        run: |
+          set -e
+
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+
+          AAPT=$(find "$ANDROID_HOME/build-tools" \
+            -type f -name aapt | sort -V | tail -n 1)
+
+          if [ -z "$AAPT" ]; then
+            echo "ERROR: aapt not found."
+            exit 1
+          fi
+
+          "$AAPT" dump badging "$APK" > /tmp/apk-info.txt
+
+          echo "APK Package Information:"
+
+          grep "^package:" /tmp/apk-info.txt
+
+          if ! grep -q "name='com.ppdeli.market'" /tmp/apk-info.txt; then
+            echo "ERROR: Incorrect application ID."
+            exit 1
+          fi
+
+          echo "Package ID verified."
+
+      # 13. Display APK Information
+      - name: Display APK Information
+        run: |
+          echo "=================================="
+          echo "PPDELI APK BUILD SUCCESSFUL"
+          echo "=================================="
+
+          ls -lh build/app/outputs/flutter-apk/
+
+          sha256sum build/app/outputs/flutter-apk/app-release.apk
+
+      # 14. Upload APK
+      - name: Upload PPDeli APK
         uses: actions/upload-artifact@v4
         with:
           name: app-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 14
           if-no-files-found: error
+          retention-days: 14
 
-      - name: Display Gradle Error Details on Failure
+      # 15. Show Errors
+      - name: Display Build Error Details
         if: failure()
         run: |
-          echo "=== GRADLE BUILD FAILED - RE-RUNNING WITH STACKTRACE ==="
+          echo "=================================="
+          echo "PPDELI BUILD FAILED"
+          echo "=================================="
+
+          echo "Checking Gradle configuration..."
+
           cd android
-          ./gradlew assembleRelease --stacktrace --no-daemon || true
+
+          ./gradlew assembleRelease \
+            --stacktrace \
+            --no-daemon \
+            || true
+
+          echo "=================================="
+          echo "END OF ERROR REPORT"
+          echo "=================================="
